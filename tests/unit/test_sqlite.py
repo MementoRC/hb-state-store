@@ -141,6 +141,10 @@ class _RollbackFails:
             raise sqlite3.OperationalError("rollback failed")
         return self._conn.execute(sql, *args)
 
+    @property
+    def in_transaction(self):
+        return self._conn.in_transaction
+
     def close(self):
         self._conn.close()
 
@@ -169,11 +173,36 @@ class _CommitFails:
         if sql == "COMMIT":
             raise sqlite3.OperationalError("disk I/O error")
         if sql == "ROLLBACK":
-            self._conn.execute(sql)
             if self._rollback_fails:
+                # Fails without rolling back: the transaction stays genuinely open.
                 raise sqlite3.OperationalError("rollback failed too")
+            self._conn.execute(sql)
             return None
         return self._conn.execute(sql, *args)
+
+    @property
+    def in_transaction(self):
+        return self._conn.in_transaction
+
+    def close(self):
+        self._conn.close()
+
+
+class _CommitAbortsTxn:
+    """Connection proxy whose COMMIT fails after ending the transaction, so ROLLBACK errors."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql, *args):
+        if sql == "COMMIT":
+            self._conn.execute("ROLLBACK")
+            raise sqlite3.OperationalError("disk I/O error")
+        return self._conn.execute(sql, *args)
+
+    @property
+    def in_transaction(self):
+        return self._conn.in_transaction
 
     def close(self):
         self._conn.close()
@@ -194,5 +223,21 @@ def test_failed_commit_rolls_back_and_original_error_propagates(tmp_path, rollba
         else:
             assert real.in_transaction is False
             s._conn = real
+        assert s.counters.load("c") is None
+        assert s.counters.reserve("c") == 1
+
+
+@pytest.mark.unit
+def test_memory_store_keeps_state_when_commit_fails_and_rollback_has_no_transaction():
+    with SqliteStateStore(":memory:") as s:
+        s.records.save("col", "k", {"v": 1})
+        real = s._conn
+        proxy = _CommitAbortsTxn(real)
+        s._conn = proxy
+        with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+            s.counters.reserve("c")
+        assert s._conn is proxy
+        s._conn = real
+        assert s.records.load("col", "k") == {"v": 1}
         assert s.counters.load("c") is None
         assert s.counters.reserve("c") == 1

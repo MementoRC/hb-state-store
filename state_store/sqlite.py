@@ -130,8 +130,10 @@ class SqliteStateStore:
                 try:
                     conn.execute("ROLLBACK")
                 except sqlite3.Error:
-                    # Keep the original error; drop the connection so no transaction stays open.
-                    self._reset_connection()
+                    # Keep the original error. Reset only if a transaction is still open:
+                    # with no open transaction a reset would wipe a ':memory:' database.
+                    if conn.in_transaction:
+                        self._reset_connection()
                 raise
 
     def _migrate(self) -> None:
