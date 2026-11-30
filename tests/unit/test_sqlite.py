@@ -127,6 +127,42 @@ def test_memory_store_after_pid_change_gets_schema(monkeypatch):
 
 
 @pytest.mark.unit
+def test_fork_guard_reinitialised_in_child_hook():
+    import state_store.sqlite as mod
+
+    original = mod._FORK_GUARD
+    try:
+        assert original.acquire(blocking=False)  # simulate another thread holding it at fork
+        mod._reinit_fork_guard()
+        assert mod._FORK_GUARD is not original
+        assert mod._FORK_GUARD.acquire(timeout=1)
+        mod._FORK_GUARD.release()
+    finally:
+        original.release()
+        mod._FORK_GUARD = original
+
+
+@pytest.mark.unit
+def test_reconnect_after_pid_change_survives_chdir(tmp_path, monkeypatch):
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(tmp_path)
+    s = SqliteStateStore("rel.db")
+    s.counters.reserve("c")
+    monkeypatch.chdir(other)
+    real = os.getpid()
+    monkeypatch.setattr(os, "getpid", lambda: real + 1)
+    assert s.counters.reserve("c") == 2
+    s.records.save("col", "k", {"v": 1})
+    assert s.records.load("col", "k") == {"v": 1}
+    assert not (other / "rel.db").exists()
+    monkeypatch.undo()
+    check = sqlite3.connect(tmp_path / "rel.db")
+    assert check.execute("SELECT value FROM counters WHERE name='c'").fetchone() == (2,)
+    check.close()
+
+
+@pytest.mark.unit
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
 def test_existing_db_file_mode_untouched(tmp_path):
     path = tmp_path / "pre.db"

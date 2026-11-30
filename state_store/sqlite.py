@@ -41,6 +41,16 @@ _MEMORY_PATH = ":memory:"
 _FORK_GUARD = threading.Lock()
 
 
+def _reinit_fork_guard() -> None:
+    """In a forked child, replace the guard: another thread may have held it at fork time."""
+    global _FORK_GUARD  # noqa: PLW0603
+    _FORK_GUARD = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reinit_fork_guard)
+
+
 def _refuse_symlink(path: str) -> None:
     try:
         mode = os.lstat(path).st_mode
@@ -72,8 +82,11 @@ class SqliteStateStore:
     """
 
     def __init__(self, path: str | os.PathLike[str]) -> None:
-        self._path = os.fspath(path)
-        self._in_memory = self._path == _MEMORY_PATH
+        raw = os.fspath(path)
+        self._in_memory = raw == _MEMORY_PATH
+        # Absolute (not realpath, so the symlink check still sees a link): a forked child
+        # that changes cwd must reconnect to the same file.
+        self._path = raw if self._in_memory else os.path.abspath(raw)
         if not self._in_memory:
             _precreate_private(self._path)
         self._lock = threading.Lock()
