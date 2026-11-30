@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1](https://github.com/MementoRC/hb-state-store/compare/v0.1.0...v0.1.1) (2026-11-30)
+
+
+### Features
+
+* add LinkedGroupStateAdapter combining records and HWM ([#13](https://github.com/MementoRC/hb-state-store/issues/13)) ([0ac3d68](https://github.com/MementoRC/hb-state-store/commit/0ac3d68a2811d4d812121eacdcd97921c000a4e7))
+
+
+### Bug Fixes
+
+* only reset connection when ROLLBACK fails inside an open transaction ([#16](https://github.com/MementoRC/hb-state-store/issues/16)) ([5803ebf](https://github.com/MementoRC/hb-state-store/commit/5803ebfeca44411b958d470fa1c1f55491eab3da)), closes [#10](https://github.com/MementoRC/hb-state-store/issues/10)
+
 ## 0.1.0 (2026-11-26)
 
 
