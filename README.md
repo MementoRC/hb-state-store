@@ -84,6 +84,11 @@ linked = LinkedGroupStateAdapter(
 `collection` and `name` select the records collection and HWM counter. The split adapters above
 suit `allocator=` setups.
 
+**Single manager only.** Without `allocator=`, `LinkedGroupStateAdapter` is safe only with one
+manager per store: `load_group_id_hwm` followed by `advance_to` is not atomic across managers, so
+two managers can hand out the same group id. Shared-store or multi-manager setups must pass
+`allocator=` with `GroupIdAllocatorAdapter`.
+
 ## Future work (out of scope for v0.1)
 
 Postgres or other network backends, cross-host coordination, encryption, TTL/eviction, an
