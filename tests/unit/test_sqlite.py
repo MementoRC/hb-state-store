@@ -91,12 +91,39 @@ def test_file_path_is_durable(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
 def test_new_db_file_is_owner_only(tmp_path):
     path = tmp_path / "perm.db"
-    SqliteStateStore(path).close()
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    for suffix in ("-wal", "-shm"):
-        side = tmp_path / f"perm.db{suffix}"
-        if side.exists():
+    with SqliteStateStore(path) as s:
+        s.counters.reserve("c")
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        for suffix in ("-wal", "-shm"):
+            side = tmp_path / f"perm.db{suffix}"
+            assert side.exists()
             assert stat.S_IMODE(side.stat().st_mode) == 0o600
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlinks")
+@pytest.mark.parametrize("suffix", ["", "-wal", "-shm"])
+def test_symlinked_db_path_is_rejected(tmp_path, suffix):
+    target = tmp_path / "target"
+    target.touch()
+    path = tmp_path / "link.db"
+    (tmp_path / f"link.db{suffix}").symlink_to(target)
+    with pytest.raises(StateStoreError, match="symlink"):
+        SqliteStateStore(path)
+    assert target.read_bytes() == b""
+
+
+@pytest.mark.unit
+def test_memory_store_after_pid_change_gets_schema(monkeypatch):
+    # Simulates a fork child by faking a pid change (forking inside pytest is impractical here).
+    s = SqliteStateStore(":memory:")
+    s.counters.reserve("c")
+    real = os.getpid()
+    monkeypatch.setattr(os, "getpid", lambda: real + 1)
+    assert s.counters.load("c") is None
+    assert s.counters.reserve("c") == 1
+    s.records.save("col", "k", {"v": 1})
+    assert s.records.load("col", "k") == {"v": 1}
 
 
 @pytest.mark.unit

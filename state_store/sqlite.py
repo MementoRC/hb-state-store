@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sqlite3
+import stat
 import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
@@ -18,7 +19,7 @@ from state_store._common import (
     encode_record,
     next_value,
 )
-from state_store.errors import SchemaVersionError
+from state_store.errors import SchemaVersionError, StateStoreError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -37,11 +38,29 @@ SCHEMA_VERSION = len(_MIGRATIONS)
 _MEMORY_PATH = ":memory:"
 
 
+_FORK_GUARD = threading.Lock()
+
+
+def _refuse_symlink(path: str) -> None:
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(mode):
+        raise StateStoreError(f"refusing to open a symlink as the state db: {path}")
+
+
 def _precreate_private(path: str) -> None:
-    """Create a missing db file as 0o600 (SQLite gives -wal/-shm the main file's mode)."""
+    """Create a missing db file as 0o600 (SQLite gives -wal/-shm the main file's mode).
+
+    Refuses a symlink at the db path or its -wal/-shm sidecars: SQLite would follow it.
+    """
+    for candidate in (path, f"{path}-wal", f"{path}-shm"):
+        _refuse_symlink(candidate)
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
+        _refuse_symlink(path)
         return
     os.close(fd)
 
@@ -86,9 +105,17 @@ class SqliteStateStore:
     def _ensure_process(self) -> None:
         """After a fork, never reuse the parent's connection or lock: open fresh ones."""
         pid = os.getpid()
-        if pid != self._pid:
+        if pid == self._pid:
+            return
+        with _FORK_GUARD:
+            if pid == self._pid:
+                return
             self._lock = threading.Lock()
             self._conn = self._open()
+            if self._in_memory:
+                # A fresh ':memory:' connection is empty; give it the schema.
+                with self._transaction(self._conn):
+                    self._apply_migrations(self._conn)
             self._pid = pid
 
     def _reset_connection(self) -> None:
@@ -121,37 +148,45 @@ class SqliteStateStore:
 
     @contextmanager
     def _txn(self) -> Iterator[sqlite3.Connection]:
-        with self._locked() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._locked() as conn, self._transaction(conn):
+            yield conn
+
+    @contextmanager
+    def _transaction(self, conn: sqlite3.Connection) -> Iterator[None]:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            conn.execute("COMMIT")
+        except BaseException:
             try:
-                yield conn
-                conn.execute("COMMIT")
-            except BaseException:
-                try:
-                    conn.execute("ROLLBACK")
-                except sqlite3.Error:
-                    # Keep the original error. Reset only if a transaction is still open:
-                    # with no open transaction a reset would wipe a ':memory:' database.
-                    if conn.in_transaction:
-                        self._reset_connection()
-                raise
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                # Keep the original error. Reset only if a transaction is still open:
+                # with no open transaction a reset would wipe a ':memory:' database.
+                if conn.in_transaction:
+                    self._reset_connection()
+            raise
 
     def _migrate(self) -> None:
         with self._txn() as conn:
-            conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
-            row = conn.execute("SELECT version FROM schema_version").fetchone()
-            version = 0 if row is None else int(row[0])
-            if version > SCHEMA_VERSION:
-                raise SchemaVersionError(
-                    f"on-disk schema version {version} is newer than supported {SCHEMA_VERSION}"
-                )
-            if version == SCHEMA_VERSION:
-                return
-            for step in _MIGRATIONS[version:]:
-                for statement in step:
-                    conn.execute(statement)
-            conn.execute("DELETE FROM schema_version")
-            conn.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
+            self._apply_migrations(conn)
+
+    @staticmethod
+    def _apply_migrations(conn: sqlite3.Connection) -> None:
+        conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
+        row = conn.execute("SELECT version FROM schema_version").fetchone()
+        version = 0 if row is None else int(row[0])
+        if version > SCHEMA_VERSION:
+            raise SchemaVersionError(
+                f"on-disk schema version {version} is newer than supported {SCHEMA_VERSION}"
+            )
+        if version == SCHEMA_VERSION:
+            return
+        for step in _MIGRATIONS[version:]:
+            for statement in step:
+                conn.execute(statement)
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
 
 
 def _current(conn: sqlite3.Connection, name: str) -> int | None:

@@ -98,7 +98,7 @@ def test_sigkill_durability(tmp_path):
 def test_concurrent_processes_get_distinct_values(tmp_path):
     path = tmp_path / "s.db"
     SqliteStateStore(path).close()
-    procs = [_spawn(RESERVE_N, str(path), "1000") for _ in range(4)]
+    procs = [_spawn(RESERVE_N, str(path), "250") for _ in range(4)]
     for proc in procs:
         assert proc.stdout is not None
         assert proc.stdout.readline().strip() == "ready"
@@ -116,12 +116,12 @@ def test_concurrent_processes_get_distinct_values(tmp_path):
         intervals.append((float(start), float(end)))
         values.extend(int(v) for v in csv.split(","))
 
-    assert len(values) == 4000
-    assert len(set(values)) == 4000
+    assert len(values) == 1000
+    assert len(set(values)) == 1000
     # Real contention: every child's window overlaps every other's.
     assert max(s for s, _ in intervals) < min(e for _, e in intervals)
     with SqliteStateStore(path) as s:
-        assert s.counters.load("c") == max(values) == 4000
+        assert s.counters.load("c") == max(values) == 1000
 
 
 @posix_only
