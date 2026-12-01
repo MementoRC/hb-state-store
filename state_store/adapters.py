@@ -100,8 +100,11 @@ class GroupIdHighWaterAdapter:
 class StateStoreViews(Protocol):
     """A store exposing a `records` view and a `counters` view (Sqlite/MemoryStateStore)."""
 
-    records: RecordStore
-    counters: DurableCounter
+    @property
+    def records(self) -> RecordStore: ...
+
+    @property
+    def counters(self) -> DurableCounter: ...
 
 
 class LinkedGroupStateAdapter[TRecord]:

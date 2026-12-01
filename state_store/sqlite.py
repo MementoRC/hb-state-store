@@ -105,7 +105,9 @@ class SqliteStateStore:
         return not self._in_memory
 
     def _open(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._path, check_same_thread=False, isolation_level=None)
+        conn = sqlite3.connect(
+            self._path, timeout=30, check_same_thread=False, isolation_level=None
+        )
         try:
             conn.execute("PRAGMA busy_timeout=30000")
             conn.execute("PRAGMA journal_mode=WAL")
