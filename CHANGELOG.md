@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.2](https://github.com/MementoRC/hb-state-store/compare/v0.1.1...v0.1.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* harden sqlite store from promotion review ([#21](https://github.com/MementoRC/hb-state-store/issues/21)) ([f935ce0](https://github.com/MementoRC/hb-state-store/commit/f935ce0db0da6abbddfc1fd3254e1a1aabf9d68e))
+* read-only StateStoreViews members; sqlite connect timeout ([#22](https://github.com/MementoRC/hb-state-store/issues/22)) ([ae82707](https://github.com/MementoRC/hb-state-store/commit/ae8270798a6fd8574ed5418e0107f2bff1c3c379))
+
 ## [0.1.1](https://github.com/MementoRC/hb-state-store/compare/v0.1.0...v0.1.1) (2026-11-30)
 
 
