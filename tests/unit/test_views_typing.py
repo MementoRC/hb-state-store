@@ -1,7 +1,7 @@
 """Regression: concrete stores must satisfy StateStoreViews under mypy.
 
-Not covered by `pixi run typecheck` (it only checks `state_store`). Verify with:
-`pixi run typecheck tests/unit/test_views_typing.py`.
+The `pixi run typecheck` task type-checks this file, so a regression to
+writable protocol attributes fails CI.
 """
 
 from dataclasses import asdict, dataclass
