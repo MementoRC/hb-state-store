@@ -291,6 +291,52 @@ def test_failed_commit_rolls_back_and_original_error_propagates(tmp_path, rollba
 
 
 @pytest.mark.unit
+def test_memory_store_poisoned_when_rollback_fails_with_open_txn():
+    s = SqliteStateStore(":memory:")
+    s.records.save("col", "k", {"v": 1})
+    real = s._conn
+    proxy = _CommitFails(real, rollback_fails=True)
+    s._conn = proxy
+    with pytest.raises(StateStoreError, match="unusable") as excinfo:
+        s.counters.reserve("c")
+    assert isinstance(excinfo.value.__cause__, sqlite3.OperationalError)
+    assert "disk I/O" in str(excinfo.value.__cause__)
+    assert s._conn is proxy  # not reset/reopened into an empty database
+    with pytest.raises(StateStoreError, match="unusable"):
+        s.records.load("col", "k")
+    s.close()
+
+
+@pytest.mark.unit
+def test_memory_store_poisoned_chains_body_error():
+    s = SqliteStateStore(":memory:")
+    s._conn = _RollbackFails(s._conn)
+    with pytest.raises(StateStoreError) as excinfo, s._txn():
+        s._conn.execute("SELECT 1")
+        raise ValueError("boom")
+    assert isinstance(excinfo.value.__cause__, ValueError)
+
+
+class _Interrupt(BaseException):
+    pass
+
+
+@pytest.mark.unit
+def test_memory_store_poisoned_but_base_exception_propagates_unchanged():
+    s = SqliteStateStore(":memory:")
+    proxy = _RollbackFails(s._conn)
+    s._conn = proxy
+    interrupt = _Interrupt()
+    with pytest.raises(_Interrupt) as excinfo, s._txn():
+        s._conn.execute("SELECT 1")
+        raise interrupt
+    assert excinfo.value is interrupt
+    assert s._conn is proxy  # connection not reset
+    with pytest.raises(StateStoreError, match="unusable"):
+        s.records.load("col", "k")
+
+
+@pytest.mark.unit
 def test_memory_store_keeps_state_when_commit_fails_and_rollback_has_no_transaction():
     with SqliteStateStore(":memory:") as s:
         s.records.save("col", "k", {"v": 1})

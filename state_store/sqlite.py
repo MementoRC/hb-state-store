@@ -90,6 +90,7 @@ class SqliteStateStore:
         if not self._in_memory:
             _precreate_private(self._path)
         self._lock = threading.Lock()
+        self._poisoned = False
         self._pid = os.getpid()
         self._conn = self._open()
         try:
@@ -144,9 +145,17 @@ class SqliteStateStore:
     def _locked(self) -> Iterator[sqlite3.Connection]:
         self._ensure_process()
         with self._lock:
+            if self._poisoned:
+                raise StateStoreError(
+                    "in-memory store is unusable after a failed rollback; create a new store"
+                )
             yield self._conn
 
     def close(self) -> None:
+        if self._poisoned:
+            with contextlib.suppress(sqlite3.Error):
+                self._conn.close()
+            return
         with self._locked() as conn:
             conn.close()
 
@@ -172,14 +181,25 @@ class SqliteStateStore:
         try:
             yield
             conn.execute("COMMIT")
-        except BaseException:
+        except BaseException as original:
             try:
                 conn.execute("ROLLBACK")
             except sqlite3.Error:
                 # Keep the original error. Reset only if a transaction is still open:
                 # with no open transaction a reset would wipe a ':memory:' database.
                 if conn.in_transaction:
-                    self._reset_connection()
+                    if self._in_memory:
+                        # A reopened ':memory:' connection is an empty database: poison
+                        # the store instead of silently losing all state. Non-Exception
+                        # BaseExceptions (cancellation, interrupts) propagate unchanged.
+                        self._poisoned = True
+                        if isinstance(original, Exception):
+                            raise StateStoreError(
+                                "rollback failed with a transaction open on an in-memory "
+                                "store; the store is unusable"
+                            ) from original
+                    else:
+                        self._reset_connection()
             raise
 
     def _migrate(self) -> None:
