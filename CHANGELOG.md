@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/MementoRC/hb-state-store/compare/v0.1.2...v0.1.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* poison :memory: store instead of resetting on failed rollback ([#25](https://github.com/MementoRC/hb-state-store/issues/25)) ([0961ea0](https://github.com/MementoRC/hb-state-store/commit/0961ea041c483f2d764dc6f4363de5c1b305902f))
+
 ## [0.1.2](https://github.com/MementoRC/hb-state-store/compare/v0.1.1...v0.1.2) (2026-12-01)
 
 
