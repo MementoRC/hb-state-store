@@ -132,6 +132,8 @@ class SqliteStateStore:
                 # A fresh ':memory:' connection is empty; give it the schema.
                 with self._transaction(self._conn):
                     self._apply_migrations(self._conn)
+                # The poison belonged to the parent's connection; this one is fresh.
+                self._poisoned = False
             self._pid = pid
 
     def _reset_connection(self) -> None:
@@ -152,12 +154,15 @@ class SqliteStateStore:
             yield self._conn
 
     def close(self) -> None:
-        if self._poisoned:
-            with contextlib.suppress(sqlite3.Error):
+        # Not via _locked(): a poisoned store must still close, and the poison flag is
+        # only meaningful under the lock (it may be set while we wait for it).
+        self._ensure_process()
+        with self._lock:
+            if self._poisoned:
+                with contextlib.suppress(sqlite3.Error):
+                    self._conn.close()
+            else:
                 self._conn.close()
-            return
-        with self._locked() as conn:
-            conn.close()
 
     def __enter__(self) -> SqliteStateStore:
         return self
