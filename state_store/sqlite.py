@@ -90,6 +90,7 @@ class SqliteStateStore:
         if not self._in_memory:
             _precreate_private(self._path)
         self._lock = threading.Lock()
+        self._poisoned = False
         self._pid = os.getpid()
         self._conn = self._open()
         try:
@@ -131,6 +132,8 @@ class SqliteStateStore:
                 # A fresh ':memory:' connection is empty; give it the schema.
                 with self._transaction(self._conn):
                     self._apply_migrations(self._conn)
+                # The poison belonged to the parent's connection; this one is fresh.
+                self._poisoned = False
             self._pid = pid
 
     def _reset_connection(self) -> None:
@@ -144,11 +147,22 @@ class SqliteStateStore:
     def _locked(self) -> Iterator[sqlite3.Connection]:
         self._ensure_process()
         with self._lock:
+            if self._poisoned:
+                raise StateStoreError(
+                    "in-memory store is unusable after a failed rollback; create a new store"
+                )
             yield self._conn
 
     def close(self) -> None:
-        with self._locked() as conn:
-            conn.close()
+        # Not via _locked(): a poisoned store must still close, and the poison flag is
+        # only meaningful under the lock (it may be set while we wait for it).
+        self._ensure_process()
+        with self._lock:
+            if self._poisoned:
+                with contextlib.suppress(sqlite3.Error):
+                    self._conn.close()
+            else:
+                self._conn.close()
 
     def __enter__(self) -> SqliteStateStore:
         return self
@@ -172,14 +186,25 @@ class SqliteStateStore:
         try:
             yield
             conn.execute("COMMIT")
-        except BaseException:
+        except BaseException as original:
             try:
                 conn.execute("ROLLBACK")
             except sqlite3.Error:
                 # Keep the original error. Reset only if a transaction is still open:
                 # with no open transaction a reset would wipe a ':memory:' database.
                 if conn.in_transaction:
-                    self._reset_connection()
+                    if self._in_memory:
+                        # A reopened ':memory:' connection is an empty database: poison
+                        # the store instead of silently losing all state. Non-Exception
+                        # BaseExceptions (cancellation, interrupts) propagate unchanged.
+                        self._poisoned = True
+                        if isinstance(original, Exception):
+                            raise StateStoreError(
+                                "rollback failed with a transaction open on an in-memory "
+                                "store; the store is unusable"
+                            ) from original
+                    else:
+                        self._reset_connection()
             raise
 
     def _migrate(self) -> None:

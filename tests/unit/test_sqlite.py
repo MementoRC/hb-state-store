@@ -291,6 +291,94 @@ def test_failed_commit_rolls_back_and_original_error_propagates(tmp_path, rollba
 
 
 @pytest.mark.unit
+def test_memory_store_poisoned_when_rollback_fails_with_open_txn():
+    s = SqliteStateStore(":memory:")
+    s.records.save("col", "k", {"v": 1})
+    real = s._conn
+    proxy = _CommitFails(real, rollback_fails=True)
+    s._conn = proxy
+    with pytest.raises(StateStoreError, match="unusable") as excinfo:
+        s.counters.reserve("c")
+    assert isinstance(excinfo.value.__cause__, sqlite3.OperationalError)
+    assert "disk I/O" in str(excinfo.value.__cause__)
+    assert s._conn is proxy  # not reset/reopened into an empty database
+    with pytest.raises(StateStoreError, match="unusable"):
+        s.records.load("col", "k")
+    s.close()
+
+
+@pytest.mark.unit
+def test_memory_store_poisoned_chains_body_error():
+    s = SqliteStateStore(":memory:")
+    s._conn = _RollbackFails(s._conn)
+    with pytest.raises(StateStoreError) as excinfo, s._txn():
+        s._conn.execute("SELECT 1")
+        raise ValueError("boom")
+    assert isinstance(excinfo.value.__cause__, ValueError)
+    with pytest.raises(StateStoreError, match="unusable"):
+        s.records.load("col", "k")
+
+
+@pytest.mark.unit
+def test_poisoned_store_close_closes_connection_and_is_quiet():
+    s = SqliteStateStore(":memory:")
+    real = s._conn
+    s._conn = _RollbackFails(real)
+    with pytest.raises(StateStoreError), s._txn():
+        s._conn.execute("SELECT 1")
+        raise ValueError("boom")
+    s.close()
+    with pytest.raises(sqlite3.ProgrammingError):
+        real.execute("SELECT 1")
+
+
+@pytest.mark.unit
+def test_poisoned_memory_store_is_usable_again_in_forked_child(monkeypatch):
+    s = SqliteStateStore(":memory:")
+    s._conn = _RollbackFails(s._conn)
+    with pytest.raises(StateStoreError), s._txn():
+        s._conn.execute("SELECT 1")
+        raise ValueError("boom")
+    real = os.getpid()
+    monkeypatch.setattr(os, "getpid", lambda: real + 1)
+    assert s.counters.reserve("c") == 1  # fresh child-local connection, poison cleared
+
+
+@pytest.mark.unit
+def test_poisoned_store_close_in_child_uses_fresh_connection(monkeypatch):
+    s = SqliteStateStore(":memory:")
+    parent = s._conn
+    s._conn = _RollbackFails(parent)
+    with pytest.raises(StateStoreError), s._txn():
+        s._conn.execute("SELECT 1")
+        raise ValueError("boom")
+    real = os.getpid()
+    monkeypatch.setattr(os, "getpid", lambda: real + 1)
+    s.close()
+    assert s._conn is not parent
+    parent.execute("SELECT 1")  # inherited connection left untouched by the child
+
+
+class _Interrupt(BaseException):
+    pass
+
+
+@pytest.mark.unit
+def test_memory_store_poisoned_but_base_exception_propagates_unchanged():
+    s = SqliteStateStore(":memory:")
+    proxy = _RollbackFails(s._conn)
+    s._conn = proxy
+    interrupt = _Interrupt()
+    with pytest.raises(_Interrupt) as excinfo, s._txn():
+        s._conn.execute("SELECT 1")
+        raise interrupt
+    assert excinfo.value is interrupt
+    assert s._conn is proxy  # connection not reset
+    with pytest.raises(StateStoreError, match="unusable"):
+        s.records.load("col", "k")
+
+
+@pytest.mark.unit
 def test_memory_store_keeps_state_when_commit_fails_and_rollback_has_no_transaction():
     with SqliteStateStore(":memory:") as s:
         s.records.save("col", "k", {"v": 1})
