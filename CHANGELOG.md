@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.4](https://github.com/MementoRC/hb-state-store/compare/v0.1.3...v0.1.4) (2026-12-05)
+
+
+### Bug Fixes
+
+* **ci:** tag the development parent of the promotion merge ([4487e1c](https://github.com/MementoRC/hb-state-store/commit/4487e1cb5101fc36436a08da62248c9c3c7b65a0))
+* **ci:** tag the development parent of the promotion merge ([e0c26aa](https://github.com/MementoRC/hb-state-store/commit/e0c26aa2058fe1401f7acd705a41c0c76f77a162))
+
 ## [0.1.3](https://github.com/MementoRC/hb-state-store/compare/v0.1.2...v0.1.3) (2026-12-03)
 
 
